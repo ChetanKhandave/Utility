@@ -1,9 +1,11 @@
 package com.chetankhandave.utility.jdbc;
 
+import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.function.IntPredicate;
 import java.util.regex.Pattern;
 
@@ -19,6 +21,10 @@ import java.util.regex.Pattern;
  * primarily by {@link SqlParameter#required} and {@link SqlParameter#nullable}.</p>
  */
 public final class ValidationRules {
+
+    private static final Pattern ASCII_DIGITS = Pattern.compile("[0-9]+");
+    private static final Pattern ASCII_ALPHANUMERIC = Pattern.compile("[A-Za-z0-9]+");
+    private static final Pattern ASCII_ALPHANUMERIC_SPACE = Pattern.compile("[A-Za-z0-9 ]+");
 
     private ValidationRules() {
         // Prevent instantiation of this utility class.
@@ -88,7 +94,7 @@ public final class ValidationRules {
      */
     public static ValidationRule<String> alphanumeric() {
         return new ValidationRule<String>(
-                value -> value != null && value.matches("[A-Za-z0-9]+"),
+                value -> value != null && ASCII_ALPHANUMERIC.matcher(value).matches(),
                 "must contain only alphanumeric characters");
     }
 
@@ -105,7 +111,7 @@ public final class ValidationRules {
      */
     public static ValidationRule<String> alphanumericWithSpace() {
         return new ValidationRule<String>(
-                value -> value != null && value.matches("[A-Za-z0-9 ]+"),
+                value -> value != null && ASCII_ALPHANUMERIC_SPACE.matcher(value).matches(),
                 "must contain only alphanumeric characters and spaces");
     }
 
@@ -115,9 +121,7 @@ public final class ValidationRules {
      * @return positive-integer validation rule; null values are invalid
      */
     public static ValidationRule<Integer> positiveInteger() {
-        return new ValidationRule<Integer>(
-                value -> value != null && value > 0,
-                "must be greater than zero");
+        return positive();
     }
 
     /**
@@ -134,9 +138,7 @@ public final class ValidationRules {
                     "Minimum value must not be greater than maximum value");
         }
 
-        return new ValidationRule<Integer>(
-                value -> value != null && value >= minimum && value <= maximum,
-                "must be between " + minimum + " and " + maximum);
+        return range(minimum, maximum);
     }
 
     /**
@@ -411,6 +413,349 @@ public final class ValidationRules {
             throw new IllegalArgumentException(name + " must not be null");
         }
         return boundary.toInstant();
+    }
+
+
+    /**
+     * Accepts a non-null value within the inclusive natural-order range.
+     * Supports comparable types such as Integer, Long, BigDecimal, String,
+     * LocalDate, LocalDateTime, Instant and enums. BigDecimal comparisons
+     * ignore scale; Float/Double use their natural order (including signed zero)
+     * but reject NaN and infinities. Bounds must be immutable or kept unchanged;
+     * use timestampRange or TemporalValidationRules.sqlDateRange for mutable JDBC dates.
+     *
+     * @param <T> comparable value type
+     * @param minimum lower inclusive bound
+     * @param maximum upper inclusive bound
+     * @return null-safe inclusive range rule
+     * @throws IllegalArgumentException for null, non-finite or inverted bounds
+     */
+    public static <T extends Comparable<? super T>> ValidationRule<T> range(T minimum, T maximum) {
+        return range(minimum, maximum, Comparator.naturalOrder());
+    }
+
+    /**
+     * Accepts a value within an inclusive range under a caller-provided ordering.
+     * Bounds and comparator behavior must remain stable throughout the rule's lifetime.
+     * Null and non-finite Float/Double values are rejected before comparison.
+     *
+     * @param <T> value type
+     * @param minimum lower inclusive bound under the comparator
+     * @param maximum upper inclusive bound under the comparator
+     * @param comparator ordering strategy
+     * @return null-safe inclusive range rule
+     * @throws IllegalArgumentException for invalid bounds or a null comparator
+     */
+    public static <T> ValidationRule<T> range(T minimum, T maximum, Comparator<? super T> comparator) {
+        return ValueValidationSupport.range(minimum, maximum, comparator);
+    }
+
+    /**
+     * Accepts a value greater than the boundary in natural order.
+     * The same ordering and immutable-bound contract as range(T, T) applies.
+     *
+     * @param <T> comparable value type
+     * @param boundary comparison bound
+     * @return null-safe comparison rule
+     * @throws IllegalArgumentException for null or non-finite boundary
+     */
+    public static <T extends Comparable<? super T>> ValidationRule<T> greaterThan(T boundary) {
+        return greaterThan(boundary, Comparator.naturalOrder());
+    }
+
+    /**
+     * Accepts a value greater than the boundary under the supplied ordering.
+     * Bounds and comparator must remain stable. Non-finite floating values are rejected.
+     *
+     * @param <T> value type
+     * @param boundary comparison bound
+     * @param comparator ordering strategy
+     * @return null-safe comparison rule
+     * @throws IllegalArgumentException for invalid boundary or null comparator
+     */
+    public static <T> ValidationRule<T> greaterThan(T boundary, Comparator<? super T> comparator) {
+        return ValueValidationSupport.compare(boundary, comparator, result -> result > 0,
+                "must be greater than " + boundary);
+    }
+
+    /**
+     * Accepts a value less than the boundary in natural order.
+     * The same ordering and immutable-bound contract as range(T, T) applies.
+     *
+     * @param <T> comparable value type
+     * @param boundary comparison bound
+     * @return null-safe comparison rule
+     * @throws IllegalArgumentException for null or non-finite boundary
+     */
+    public static <T extends Comparable<? super T>> ValidationRule<T> lessThan(T boundary) {
+        return lessThan(boundary, Comparator.naturalOrder());
+    }
+
+    /**
+     * Accepts a value less than the boundary under the supplied ordering.
+     * Bounds and comparator must remain stable. Non-finite floating values are rejected.
+     *
+     * @param <T> value type
+     * @param boundary comparison bound
+     * @param comparator ordering strategy
+     * @return null-safe comparison rule
+     * @throws IllegalArgumentException for invalid boundary or null comparator
+     */
+    public static <T> ValidationRule<T> lessThan(T boundary, Comparator<? super T> comparator) {
+        return ValueValidationSupport.compare(boundary, comparator, result -> result < 0,
+                "must be less than " + boundary);
+    }
+
+    /**
+     * Accepts a value at least the boundary in natural order.
+     * The same ordering and immutable-bound contract as range(T, T) applies.
+     *
+     * @param <T> comparable value type
+     * @param boundary comparison bound
+     * @return null-safe comparison rule
+     * @throws IllegalArgumentException for null or non-finite boundary
+     */
+    public static <T extends Comparable<? super T>> ValidationRule<T> atLeast(T boundary) {
+        return atLeast(boundary, Comparator.naturalOrder());
+    }
+
+    /**
+     * Accepts a value at least the boundary under the supplied ordering.
+     * Bounds and comparator must remain stable. Non-finite floating values are rejected.
+     *
+     * @param <T> value type
+     * @param boundary comparison bound
+     * @param comparator ordering strategy
+     * @return null-safe comparison rule
+     * @throws IllegalArgumentException for invalid boundary or null comparator
+     */
+    public static <T> ValidationRule<T> atLeast(T boundary, Comparator<? super T> comparator) {
+        return ValueValidationSupport.compare(boundary, comparator, result -> result >= 0,
+                "must be at least " + boundary);
+    }
+
+    /**
+     * Accepts a value at most the boundary in natural order.
+     * The same ordering and immutable-bound contract as range(T, T) applies.
+     *
+     * @param <T> comparable value type
+     * @param boundary comparison bound
+     * @return null-safe comparison rule
+     * @throws IllegalArgumentException for null or non-finite boundary
+     */
+    public static <T extends Comparable<? super T>> ValidationRule<T> atMost(T boundary) {
+        return atMost(boundary, Comparator.naturalOrder());
+    }
+
+    /**
+     * Accepts a value at most the boundary under the supplied ordering.
+     * Bounds and comparator must remain stable. Non-finite floating values are rejected.
+     *
+     * @param <T> value type
+     * @param boundary comparison bound
+     * @param comparator ordering strategy
+     * @return null-safe comparison rule
+     * @throws IllegalArgumentException for invalid boundary or null comparator
+     */
+    public static <T> ValidationRule<T> atMost(T boundary, Comparator<? super T> comparator) {
+        return ValueValidationSupport.compare(boundary, comparator, result -> result <= 0,
+                "must be at most " + boundary);
+    }
+
+    /**
+     * Requires a finite number greater than zero. Supports Byte, Short, Integer, Long,
+     * Float, Double, BigInteger and BigDecimal without precision loss.
+     * Both signed floating-point zeros count as zero; other Number types are rejected.
+     *
+     * @param <T> numeric type
+     * @return null-safe numeric sign rule
+     */
+    public static <T extends Number> ValidationRule<T> positive() {
+        return ValueValidationSupport.sign(sign -> sign > 0, "must be greater than zero");
+    }
+
+    /**
+     * Requires a finite number less than zero. Supports Byte, Short, Integer, Long,
+     * Float, Double, BigInteger and BigDecimal without precision loss.
+     * Both signed floating-point zeros count as zero; other Number types are rejected.
+     *
+     * @param <T> numeric type
+     * @return null-safe numeric sign rule
+     */
+    public static <T extends Number> ValidationRule<T> negative() {
+        return ValueValidationSupport.sign(sign -> sign < 0, "must be less than zero");
+    }
+
+    /**
+     * Requires a finite number greater than or equal to zero. Supports Byte, Short, Integer, Long,
+     * Float, Double, BigInteger and BigDecimal without precision loss.
+     * Both signed floating-point zeros count as zero; other Number types are rejected.
+     *
+     * @param <T> numeric type
+     * @return null-safe numeric sign rule
+     */
+    public static <T extends Number> ValidationRule<T> nonNegative() {
+        return ValueValidationSupport.sign(sign -> sign >= 0, "must be greater than or equal to zero");
+    }
+
+    /**
+     * Requires a finite number less than or equal to zero. Supports Byte, Short, Integer, Long,
+     * Float, Double, BigInteger and BigDecimal without precision loss.
+     * Both signed floating-point zeros count as zero; other Number types are rejected.
+     *
+     * @param <T> numeric type
+     * @return null-safe numeric sign rule
+     */
+    public static <T extends Number> ValidationRule<T> nonPositive() {
+        return ValueValidationSupport.sign(sign -> sign <= 0, "must be less than or equal to zero");
+    }
+
+    /**
+     * Rejects null, NaN and either infinity; accepts all finite doubles, including signed zero.
+     * @return finite double validation rule
+     */
+    public static ValidationRule<Double> finiteDouble() {
+        return new ValidationRule<>(value -> value != null && Double.isFinite(value),
+                "must be a finite double");
+    }
+
+    /**
+     * Rejects null, NaN and either infinity; accepts all finite floats, including signed zero.
+     * @return finite float validation rule
+     */
+    public static ValidationRule<Float> finiteFloat() {
+        return new ValidationRule<>(value -> value != null && Float.isFinite(value),
+                "must be a finite float");
+    }
+
+    /**
+     * Restricts BigDecimal.precision() (unscaled significant digits, including trailing zeros).
+     * This is not a SQL DECIMAL capacity check; use decimalFits for that purpose.
+     * @param maximum maximum precision, at least one
+     * @return null-safe precision rule
+     * @throws IllegalArgumentException if maximum is less than one
+     */
+    public static ValidationRule<BigDecimal> maxPrecision(int maximum) {
+        if (maximum < 1) {
+            throw new IllegalArgumentException("Maximum precision must be positive");
+        }
+        return new ValidationRule<>(value -> value != null && value.precision() <= maximum,
+                "precision must not exceed " + maximum);
+    }
+
+    /**
+     * Restricts BigDecimal.scale() without stripping trailing zeros.
+     * Negative input scales are accepted when below the nonnegative maximum.
+     * @param maximum maximum scale, zero or greater
+     * @return null-safe scale rule
+     * @throws IllegalArgumentException for negative maximum
+     */
+    public static ValidationRule<BigDecimal> maxScale(int maximum) {
+        if (maximum < 0) {
+            throw new IllegalArgumentException("Maximum scale must not be negative");
+        }
+        return new ValidationRule<>(value -> value != null && value.scale() <= maximum,
+                "scale must not exceed " + maximum);
+    }
+
+    /**
+     * Tests exact fit in standard SQL DECIMAL(precision, scale), without rounding.
+     * Trailing fractional zeros are permitted; integer overflow and nonzero
+     * excess fractional digits are rejected. This does not model Oracle-specific
+     * negative scale or scale greater than precision.
+     * @param precision total digits, at least one
+     * @param scale fractional digits, from zero through precision
+     * @return null-safe exact decimal capacity rule
+     * @throws IllegalArgumentException for invalid precision or scale
+     */
+    public static ValidationRule<BigDecimal> decimalFits(int precision, int scale) {
+        if (precision < 1 || scale < 0 || scale > precision) {
+            throw new IllegalArgumentException("DECIMAL requires precision >= 1 and 0 <= scale <= precision");
+        }
+        return new ValidationRule<>(value -> ValueValidationSupport.fitsDecimal(value, precision, scale),
+                "must fit DECIMAL(" + precision + ", " + scale + ") without rounding");
+    }
+
+    /**
+     * Rejects null and empty strings; whitespace-only strings are allowed.
+     * @return non-empty string rule
+     */
+    public static ValidationRule<String> notEmpty() {
+        return minLength(1);
+    }
+
+    /**
+     * Requires at least the specified number of UTF-16 code units.
+     * @param minimum minimum length, zero or greater
+     * @return null-safe string rule
+     * @throws IllegalArgumentException for negative minimum
+     */
+    public static ValidationRule<String> minLength(int minimum) {
+        return ValueValidationSupport.length(minimum, Integer.MAX_VALUE, String::length,
+                "length must be at least " + minimum);
+    }
+
+    /**
+     * Requires an inclusive range of UTF-16 code units, not Unicode code points or database bytes.
+     * @param minimum minimum length
+     * @param maximum maximum length
+     * @return null-safe string length rule
+     * @throws IllegalArgumentException for invalid length bounds
+     */
+    public static ValidationRule<String> lengthRange(int minimum, int maximum) {
+        return ValueValidationSupport.length(minimum, maximum, String::length,
+                "length must be between " + minimum + " and " + maximum);
+    }
+
+    /**
+     * Requires one or more ASCII decimal digits; no sign, spaces or punctuation.
+     * @return null-safe digits rule
+     */
+    public static ValidationRule<String> digits() {
+        return new ValidationRule<>(value -> value != null && ASCII_DIGITS.matcher(value).matches(),
+                "must contain only ASCII digits");
+    }
+
+    /**
+     * Rejects null and zero-length byte arrays; all byte contents are allowed.
+     * @return non-empty binary rule
+     */
+    public static ValidationRule<byte[]> notEmptyBytes() {
+        return minByteLength(1);
+    }
+
+    /**
+     * Requires at least the configured number of bytes.
+     * @param minimum minimum length
+     * @return null-safe byte-array rule
+     * @throws IllegalArgumentException for negative minimum
+     */
+    public static ValidationRule<byte[]> minByteLength(int minimum) {
+        return ValueValidationSupport.length(minimum, Integer.MAX_VALUE, value -> value.length,
+                "byte length must be at least " + minimum);
+    }
+
+    /**
+     * Restricts the number of bytes, including an optional zero-length array.
+     * @param maximum maximum length
+     * @return null-safe byte-array rule
+     * @throws IllegalArgumentException for negative maximum
+     */
+    public static ValidationRule<byte[]> maxByteLength(int maximum) {
+        return ValueValidationSupport.length(0, maximum, value -> value.length,
+                "byte length must not exceed " + maximum);
+    }
+
+    /**
+     * Requires the byte-array length to fall within an inclusive range.
+     * @param minimum minimum length
+     * @param maximum maximum length
+     * @return null-safe byte-array rule
+     * @throws IllegalArgumentException for invalid length bounds
+     */
+    public static ValidationRule<byte[]> byteLengthRange(int minimum, int maximum) {
+        return ValueValidationSupport.length(minimum, maximum, value -> value.length,
+                "byte length must be between " + minimum + " and " + maximum);
     }
 
     /** Validates configuration shared by the allowed-values factory methods. */

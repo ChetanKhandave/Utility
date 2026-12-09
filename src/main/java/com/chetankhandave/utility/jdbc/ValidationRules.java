@@ -1,6 +1,10 @@
 package com.chetankhandave.utility.jdbc;
 
+import java.sql.Timestamp;
+import java.time.Clock;
+import java.time.Instant;
 import java.util.Arrays;
+import java.util.function.IntPredicate;
 import java.util.regex.Pattern;
 
 /**
@@ -190,6 +194,223 @@ public final class ValidationRules {
                     return false;
                 },
                 "must be one of " + Arrays.toString(values) + " (case-insensitive)");
+    }
+
+
+    /**
+     * Requires a non-null value of any Java type.
+     *
+     * <p>This is useful outside JDBC. For JDBC parameters, required() rejects
+     * null and nullable() permits null without evaluating any rule.</p>
+     *
+     * @param <T> Java type of the value
+     * @return rule that rejects null and accepts every non-null value
+     */
+    public static <T> ValidationRule<T> notNull() {
+        return new ValidationRule<>(value -> value != null, "must not be null");
+    }
+
+    /**
+     * Requires a timestamp strictly before the supplied boundary.
+     * Comparison uses the instant represented by the timestamp, including nanoseconds.
+     *
+     * @param boundary comparison boundary, snapshotted when the rule is created
+     * @return null-safe timestamp validation rule
+     * @throws IllegalArgumentException when boundary is null
+     */
+    public static ValidationRule<Timestamp> timestampBefore(Timestamp boundary) {
+        return timestampComparison(boundary, comparison -> comparison < 0,
+                "must be strictly before ");
+    }
+
+    /**
+     * Requires a timestamp strictly after the supplied boundary.
+     * Comparison uses the instant represented by the timestamp, including nanoseconds.
+     *
+     * @param boundary comparison boundary, snapshotted when the rule is created
+     * @return null-safe timestamp validation rule
+     * @throws IllegalArgumentException when boundary is null
+     */
+    public static ValidationRule<Timestamp> timestampAfter(Timestamp boundary) {
+        return timestampComparison(boundary, comparison -> comparison > 0,
+                "must be strictly after ");
+    }
+
+    /**
+     * Requires a timestamp on or before the supplied boundary.
+     * Comparison uses the instant represented by the timestamp, including nanoseconds.
+     *
+     * @param boundary comparison boundary, snapshotted when the rule is created
+     * @return null-safe timestamp validation rule
+     * @throws IllegalArgumentException when boundary is null
+     */
+    public static ValidationRule<Timestamp> timestampOnOrBefore(Timestamp boundary) {
+        return timestampComparison(boundary, comparison -> comparison <= 0,
+                "must be on or before ");
+    }
+
+    /**
+     * Requires a timestamp on or after the supplied boundary.
+     * Comparison uses the instant represented by the timestamp, including nanoseconds.
+     *
+     * @param boundary comparison boundary, snapshotted when the rule is created
+     * @return null-safe timestamp validation rule
+     * @throws IllegalArgumentException when boundary is null
+     */
+    public static ValidationRule<Timestamp> timestampOnOrAfter(Timestamp boundary) {
+        return timestampComparison(boundary, comparison -> comparison >= 0,
+                "must be on or after ");
+    }
+
+    /**
+     * Requires a timestamp within an inclusive range, including both endpoints.
+     * Equal endpoints are allowed; the input must then represent that exact instant.
+     *
+     * @param minimum earliest allowed timestamp
+     * @param maximum latest allowed timestamp
+     * @return null-safe range rule using immutable snapshots of the bounds
+     * @throws IllegalArgumentException when a boundary is null or the range is inverted
+     */
+    public static ValidationRule<Timestamp> timestampRange(Timestamp minimum, Timestamp maximum) {
+        final Instant lower = snapshot(minimum, "Minimum timestamp");
+        final Instant upper = snapshot(maximum, "Maximum timestamp");
+        if (lower.isAfter(upper)) {
+            throw new IllegalArgumentException("Minimum timestamp must not be after maximum timestamp");
+        }
+
+        return new ValidationRule<>(value -> {
+            if (value == null) {
+                return false;
+            }
+            // Read the candidate once and compare at full nanosecond precision.
+            Instant candidate = value.toInstant();
+            return !candidate.isBefore(lower) && !candidate.isAfter(upper);
+        }, "must be between " + lower + " and " + upper + " (inclusive)");
+    }
+
+    /**
+     * Requires a timestamp strictly in the past, using the system UTC clock.
+     *
+     * @return null-safe rule comparing against the current instant at validation time
+     * @see #pastTimestamp(Clock)
+     */
+    public static ValidationRule<Timestamp> pastTimestamp() {
+        return pastTimestamp(Clock.systemUTC());
+    }
+
+    /**
+     * Requires a timestamp strictly in the past, relative to the supplied clock.
+     *
+     * @param clock time source, read once for each non-null validation
+     * @return null-safe rule; a fixed clock enables deterministic testing
+     * @throws IllegalArgumentException when clock is null
+     */
+    public static ValidationRule<Timestamp> pastTimestamp(Clock clock) {
+        return timestampRelativeToClock(clock, comparison -> comparison < 0,
+                "must be strictly in the past");
+    }
+
+    /**
+     * Requires a timestamp in the past or present, using the system UTC clock.
+     *
+     * @return null-safe rule comparing against the current instant at validation time
+     * @see #pastOrPresentTimestamp(Clock)
+     */
+    public static ValidationRule<Timestamp> pastOrPresentTimestamp() {
+        return pastOrPresentTimestamp(Clock.systemUTC());
+    }
+
+    /**
+     * Requires a timestamp in the past or present, relative to the supplied clock.
+     *
+     * @param clock time source, read once for each non-null validation
+     * @return null-safe rule; a fixed clock enables deterministic testing
+     * @throws IllegalArgumentException when clock is null
+     */
+    public static ValidationRule<Timestamp> pastOrPresentTimestamp(Clock clock) {
+        return timestampRelativeToClock(clock, comparison -> comparison <= 0,
+                "must be in the past or present");
+    }
+
+    /**
+     * Requires a timestamp strictly in the future, using the system UTC clock.
+     *
+     * @return null-safe rule comparing against the current instant at validation time
+     * @see #futureTimestamp(Clock)
+     */
+    public static ValidationRule<Timestamp> futureTimestamp() {
+        return futureTimestamp(Clock.systemUTC());
+    }
+
+    /**
+     * Requires a timestamp strictly in the future, relative to the supplied clock.
+     *
+     * @param clock time source, read once for each non-null validation
+     * @return null-safe rule; a fixed clock enables deterministic testing
+     * @throws IllegalArgumentException when clock is null
+     */
+    public static ValidationRule<Timestamp> futureTimestamp(Clock clock) {
+        return timestampRelativeToClock(clock, comparison -> comparison > 0,
+                "must be strictly in the future");
+    }
+
+    /**
+     * Requires a timestamp in the future or present, using the system UTC clock.
+     *
+     * @return null-safe rule comparing against the current instant at validation time
+     * @see #futureOrPresentTimestamp(Clock)
+     */
+    public static ValidationRule<Timestamp> futureOrPresentTimestamp() {
+        return futureOrPresentTimestamp(Clock.systemUTC());
+    }
+
+    /**
+     * Requires a timestamp in the future or present, relative to the supplied clock.
+     *
+     * @param clock time source, read once for each non-null validation
+     * @return null-safe rule; a fixed clock enables deterministic testing
+     * @throws IllegalArgumentException when clock is null
+     */
+    public static ValidationRule<Timestamp> futureOrPresentTimestamp(Clock clock) {
+        return timestampRelativeToClock(clock, comparison -> comparison >= 0,
+                "must be in the future or present");
+    }
+
+    /**
+     * Builds a comparison rule using a predicate over the Instant comparison result.
+     * Capturing an immutable Instant avoids retaining a mutable JDBC Timestamp.
+     */
+    private static ValidationRule<Timestamp> timestampComparison(
+            Timestamp boundary, IntPredicate comparisonRule, String messagePrefix) {
+        final Instant bound = snapshot(boundary, "Timestamp boundary");
+        return new ValidationRule<>(
+                value -> value != null && comparisonRule.test(value.toInstant().compareTo(bound)),
+                messagePrefix + bound);
+    }
+
+    /**
+     * Builds a clock-relative rule. Do not cache the current time when constructing
+     * the rule: a reusable rule must observe the current instant on each invocation.
+     * A caller-supplied Clock should obey the standard Clock thread-safety contract.
+     */
+    private static ValidationRule<Timestamp> timestampRelativeToClock(
+            Clock clock, IntPredicate comparisonRule, String message) {
+        if (clock == null) {
+            throw new IllegalArgumentException("Clock must not be null");
+        }
+
+        return new ValidationRule<>(
+                value -> value != null
+                        && comparisonRule.test(value.toInstant().compareTo(clock.instant())),
+                message);
+    }
+
+    /** Rejects missing configuration and captures a nanosecond-precise immutable bound. */
+    private static Instant snapshot(Timestamp boundary, String name) {
+        if (boundary == null) {
+            throw new IllegalArgumentException(name + " must not be null");
+        }
+        return boundary.toInstant();
     }
 
     /** Validates configuration shared by the allowed-values factory methods. */
